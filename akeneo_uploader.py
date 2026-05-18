@@ -22,12 +22,12 @@ def get_config(key_secret: str, key_env: str = "", default: str = "") -> str:
 
     return default
 
-# ── Domyślne wartości z secrets / env ─────────────────────────────────────────
-AKENEO_BASE_URL_DEFAULT = get_config("akeneo_base_url", "AKENEO_BASE_URL", "https://pimbl.mhost.eu")
-AKENEO_USERNAME_DEFAULT = get_config("akeneo_username", "AKENEO_USERNAME", "")
-AKENEO_PASSWORD_DEFAULT = get_config("akeneo_password", "AKENEO_PASSWORD", "")
-AKENEO_CLIENT_ID_DEFAULT = get_config("akeneo_client_id", "AKENEO_CLIENT_ID", "")
-AKENEO_SECRET_DEFAULT = get_config("akeneo_secret", "AKENEO_SECRET", "")
+# ── Konfiguracja z secrets ────────────────────────────────────────────────────
+AKENEO_BASE_URL = get_config("akeneo_base_url", "AKENEO_BASE_URL", "https://pimbl.mhost.eu")
+AKENEO_USERNAME = get_config("akeneo_username", "AKENEO_USERNAME", "")
+AKENEO_PASSWORD = get_config("akeneo_password", "AKENEO_PASSWORD", "")
+AKENEO_CLIENT_ID = get_config("akeneo_client_id", "AKENEO_CLIENT_ID", "")
+AKENEO_SECRET = get_config("akeneo_secret", "AKENEO_SECRET", "")
 
 # ── Session state init ────────────────────────────────────────────────────────
 if "uploader_key" not in st.session_state:
@@ -119,67 +119,24 @@ st.set_page_config(page_title="Akeneo Image Uploader", page_icon="🖼️", layo
 st.title("🖼️ Akeneo Image Uploader")
 st.caption("Wrzuć grafiki okładek — aplikacja wyśle je bezpośrednio do Akeneo PIM.")
 
-# ── Sidebar: konfiguracja ─────────────────────────────────────────────────────
+# ── Sprawdzenie konfiguracji i pobranie tokenu ────────────────────────────────
+config_ok = all([AKENEO_BASE_URL, AKENEO_USERNAME, AKENEO_PASSWORD, AKENEO_CLIENT_ID, AKENEO_SECRET])
+
+if config_ok:
+    token = get_token(AKENEO_BASE_URL, AKENEO_USERNAME, AKENEO_PASSWORD, AKENEO_CLIENT_ID, AKENEO_SECRET)
+else:
+    token = None
+
+# ── Sidebar: tylko status i legenda ───────────────────────────────────────────
 with st.sidebar:
-    st.header("⚙️ Konfiguracja")
-
-    base_url = st.text_input(
-        "Base URL",
-        value=AKENEO_BASE_URL_DEFAULT,
-        help="Adres Akeneo PIM"
-    )
-
-    username = st.text_input(
-        "Login",
-        value=AKENEO_USERNAME_DEFAULT,
-        help="Nazwa użytkownika Akeneo"
-    )
-
-    password = st.text_input(
-        "Hasło",
-        type="password",
-        value=AKENEO_PASSWORD_DEFAULT,
-        help="Hasło użytkownika Akeneo"
-    )
-
-    client_id = st.text_input(
-        "Client ID",
-        value=AKENEO_CLIENT_ID_DEFAULT,
-        help="Client ID aplikacji OAuth"
-    )
-
-    client_secret = st.text_input(
-        "Client Secret",
-        type="password",
-        value=AKENEO_SECRET_DEFAULT,
-        help="Client Secret aplikacji OAuth"
-    )
-
-    # Walidacja
-    missing = []
-    if not base_url:
-        missing.append("Base URL")
-    if not username:
-        missing.append("Login")
-    if not password:
-        missing.append("Hasło")
-    if not client_id:
-        missing.append("Client ID")
-    if not client_secret:
-        missing.append("Client Secret")
-
-    if missing:
-        st.warning(f"Uzupełnij: {', '.join(missing)}")
-        token = None
+    st.header("📡 Status")
+    
+    if not config_ok:
+        st.error("❌ Brak konfiguracji w secrets")
+    elif token:
+        st.success("✅ Połączono z Akeneo")
     else:
-        with st.spinner("Łączenie z Akeneo..."):
-            token = get_token(base_url, username, password, client_id, client_secret)
-
-        if token:
-            st.success("✅ Połączono z Akeneo")
-        else:
-            st.error("❌ Błąd autoryzacji")
-            token = None
+        st.error("❌ Błąd autoryzacji")
 
     st.divider()
     st.markdown("**Logika nazw plików:**")
@@ -194,22 +151,29 @@ with st.sidebar:
 """)
 
 # ── Upload plików ─────────────────────────────────────────────────────────────
+if not config_ok:
+    st.error("⚠️ Brak konfiguracji — skontaktuj się z administratorem.")
+    st.stop()
+
+if not token:
+    st.error("⚠️ Nie udało się połączyć z Akeneo — sprawdź konfigurację.")
+    st.stop()
+
 uploaded_files = st.file_uploader(
     "Przeciągnij lub wybierz pliki (JPG / PNG)",
     type=["jpg", "jpeg", "png"],
     accept_multiple_files=True,
-    disabled=not token,
-    key=f"uploader_{st.session_state.uploader_key}",  # Dynamiczny key!
+    key=f"uploader_{st.session_state.uploader_key}",
 )
 
 # Przycisk wysyłania
-if uploaded_files and token and not st.session_state.upload_done:
+if uploaded_files and not st.session_state.upload_done:
     st.divider()
     
     col_info, col_btn = st.columns([3, 1])
     col_info.write(f"📁 Wybrano **{len(uploaded_files)}** plików")
     
-    if col_btn.button("🚀 Wyślij do Akeneo", type="primary", use_container_width=True):
+    if col_btn.button("🚀 Wyślij", type="primary", use_container_width=True):
         st.session_state.results = []
         
         st.subheader("Przesyłanie...")
@@ -235,7 +199,7 @@ if uploaded_files and token and not st.session_state.upload_done:
                 with col3:
                     with st.spinner("Wysyłanie..."):
                         status_code, response_text = upload_to_akeneo(
-                            base_url, token, file_bytes, filename, identifier, attribute
+                            AKENEO_BASE_URL, token, file_bytes, filename, identifier, attribute
                         )
 
                     if status_code == 201:
@@ -273,6 +237,3 @@ if st.session_state.upload_done and st.session_state.results:
     if st.button("🔄 Wyczyść i wrzuć kolejne pliki", type="primary"):
         clear_uploader()
         st.rerun()
-
-elif not token:
-    st.info("👈 Uzupełnij dane w panelu bocznym aby rozpocząć.")
